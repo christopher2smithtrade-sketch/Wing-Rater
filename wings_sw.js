@@ -1,4 +1,4 @@
-const CACHE = 'wings-v5';
+const CACHE = 'wings-v6';
 const STATIC = ['./wings_rater.html', './chicken.mp3', './cluck.mp3'];
 
 self.addEventListener('install', e => {
