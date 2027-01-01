@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wing Rater — Data Recovery</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0d0f14; color: #dde4f0;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    padding: 20px 16px 60px; line-height: 1.45;
+  }
+  h1 { color: #e8891a; font-size: 1.5rem; margin-bottom: 4px; }
+  .sub { color: #7a8aa0; font-size: .85rem; margin-bottom: 20px; }
+  .box {
+    background: #161b24; border: 1px solid #2a3040; border-radius: 10px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  .stat { font-size: 1.1rem; font-weight: 700; }
+  .ok { color: #3ecf6e; } .warn { color: #f5c842; } .err { color: #e85858; }
+  button {
+    width: 100%; padding: 13px; margin-top: 10px;
+    background: #e8891a; color: #000; font-size: 1rem; font-weight: 700;
+    border: none; border-radius: 8px; cursor: pointer;
+  }
+  button.sec { background: #1e2535; color: #dde4f0; border: 1px solid #2a3040; }
+  textarea {
+    width: 100%; min-height: 160px; margin-top: 12px;
+    background: #0d0f14; color: #9fe8bf; border: 1px solid #2a3040;
+    border-radius: 8px; padding: 10px; font-family: monospace; font-size: .72rem;
+  }
+  .log { font-size: .74rem; color: #7a8aa0; white-space: pre-wrap; margin-top: 10px; }
+  .pill { display:inline-block; background:#0d0f14; border:1px solid #2a3040;
+          border-radius:6px; padding:4px 9px; margin:3px 4px 0 0; font-size:.78rem; }
+</style>
+</head>
+<body>
+  <h1>🍗 Wing Rater — Data Recovery</h1>
+  <div class="sub">Reads your saved ratings out of this phone's offline cache.</div>
+
+  <div class="box">
+    <div id="summary" class="stat warn">Scanning your phone's cache…</div>
+    <div id="pills"></div>
+    <button id="rescan" class="sec" onclick="scan()">↻ Scan again</button>
+  </div>
+
+  <div class="box">
+    <div style="font-size:.85rem;color:#7a8aa0;margin-bottom:4px">
+      Recovered data (copy this and send it back in the chat):
+    </div>
+    <textarea id="out" readonly placeholder="Nothing recovered yet…"></textarea>
+    <button onclick="copyOut()">📋 Copy All</button>
+    <button class="sec" onclick="downloadOut()">⬇️ Download as file</button>
+  </div>
+
+  <div class="box">
+    <div style="font-size:.85rem;color:#7a8aa0;margin-bottom:6px">Details</div>
+    <div id="log" class="log"></div>
+  </div>
+
+<script>
+let recovered = { ratings: [], places: [], raw_sources: [] };
+
+function logln(s) { document.getElementById('log').textContent += s + '\n'; }
+
+async function scan() {
+  recovered = { ratings: [], places: [], raw_sources: [] };
+  document.getElementById('log').textContent = '';
+  document.getElementById('pills').innerHTML = '';
+  const sum = document.getElementById('summary');
+  sum.className = 'stat warn';
+  sum.textContent = 'Scanning…';
+
+  if (!('caches' in window)) {
+    sum.className = 'stat err';
+    sum.textContent = "This browser has no Cache Storage — open this page in the SAME browser where the Wing app works.";
+    return;
+  }
+
+  let cacheNames = [];
+  try { cacheNames = await caches.keys(); } catch(e) { logln('caches.keys failed: ' + e); }
+  logln('Found ' + cacheNames.length + ' cache bucket(s): ' + (cacheNames.join(', ') || '(none)'));
+
+  let scannedReqs = 0;
+  for (const name of cacheNames) {
+    const cache = await caches.open(name);
+    const reqs = await cache.keys();
+    for (const req of reqs) {
+      scannedReqs++;
+      const url = req.url || '';
+      const isRatings = /wings_ratings/i.test(url);
+      const isPlaces  = /wing_places/i.test(url);
+      if (!isRatings && !isPlaces) continue;
+      try {
+        const res = await cache.match(req);
+        if (!res) continue;
+        const data = await res.clone().json();
+        if (!Array.isArray(data)) { logln('Skipped (not a list): ' + url); continue; }
+        if (isRatings && data.length >= recovered.ratings.length) {
+          recovered.ratings = data;
+          logln('✓ Ratings found: ' + data.length + ' rows  [' + name + ']');
+        }
+        if (isPlaces && data.length >= recovered.places.length) {
+          recovered.places = data;
+          logln('✓ Map places found: ' + data.length + ' rows  [' + name + ']');
+        }
+        recovered.raw_sources.push(url);
+      } catch(e) { logln('Could not parse ' + url + ' — ' + e); }
+    }
+  }
+  logln('Scanned ' + scannedReqs + ' cached request(s).');
+
+  const nR = recovered.ratings.length, nP = recovered.places.length;
+  if (nR || nP) {
+    sum.className = 'stat ok';
+    sum.textContent = '✅ Recovered ' + nR + ' rating' + (nR!==1?'s':'') +
+                      ' and ' + nP + ' map place' + (nP!==1?'s':'') + '!';
+    const places = [...new Set(recovered.ratings.map(r => r.place))];
+    document.getElementById('pills').innerHTML =
+      places.map(p => '<span class="pill">' + (p||'?') + '</span>').join('');
+  } else {
+    sum.className = 'stat err';
+    sum.textContent = '❌ No cached ratings found in this browser. ' +
+      'Make sure you opened this in the same browser/app where the wings leaderboard still shows data — and do NOT reload the wing app first.';
+  }
+
+  document.getElementById('out').value =
+    (nR || nP) ? JSON.stringify(recovered, null, 2) : '';
+}
+
+function copyOut() {
+  const ta = document.getElementById('out');
+  if (!ta.value) { alert('Nothing to copy yet.'); return; }
+  ta.select(); ta.setSelectionRange(0, 999999);
+  navigator.clipboard.writeText(ta.value)
+    .then(() => alert('Copied! Paste it back into the chat.'))
+    .catch(() => { document.execCommand('copy'); alert('Copied! Paste it back into the chat.'); });
+}
+
+function downloadOut() {
+  const ta = document.getElementById('out');
+  if (!ta.value) { alert('Nothing to download yet.'); return; }
+  const blob = new Blob([ta.value], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'wing_ratings_backup.json';
+  a.click();
+}
+
+scan();
+</script>
+</body>
+</html>
